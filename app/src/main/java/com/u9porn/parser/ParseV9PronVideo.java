@@ -9,7 +9,11 @@ import com.u9porn.data.db.entity.VideoResult;
 import com.u9porn.data.model.BaseResult;
 import com.u9porn.data.model.User;
 import com.u9porn.data.model.VideoComment;
+import com.u9porn.exception.MessageException;
 import com.u9porn.utils.StringUtils;
+
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -43,9 +47,7 @@ public class ParseV9PronVideo {
         Document doc = Jsoup.parse(html);
 
         Element body = doc.getElementById("wrapper");
-
-        Element container = body.selectFirst("div.container");
-
+        Element container = body == null ? null : body.selectFirst("div.container");
         return parserByDivContainer(container);
 
     }
@@ -62,20 +64,20 @@ public class ParseV9PronVideo {
         Document doc = Jsoup.parse(html);
 
         Element body = doc.getElementById("wrapper");
-
-        Element container = body.selectFirst("div.container");
+        Element container = body == null ? null : body.selectFirst("div.container");
         List<V9PornItem> v9PornItemList = parserByDivContainer(container);
 
 
         // get page info
         int totalPage = 1;
-        Element paging = body.getElementById("paging");
-        Elements a = paging.select("a");
-        if (a.size() > 2) {
-            String ppp = a.get(a.size() - 2).text();
-            if (TextUtils.isDigitsOnly(ppp)) {
-                totalPage = Integer.parseInt(ppp);
-                //Logger.d("总页数：" + totalPage);
+        Element paging = body == null ? null : body.getElementById("paging");
+        if (paging != null) {
+            Elements a = paging.select("a");
+            if (a.size() > 2) {
+                String ppp = a.get(a.size() - 2).text();
+                if (TextUtils.isDigitsOnly(ppp)) {
+                    totalPage = Integer.parseInt(ppp);
+                }
             }
         }
 
@@ -139,6 +141,9 @@ public class ParseV9PronVideo {
 
     private static List<V9PornItem> parserByDivContainer(Element container) {
         List<V9PornItem> v9PornItemList = new ArrayList<>();
+        if (container == null) {
+            return v9PornItemList;
+        }
         Elements select = container.select("div.row>div.col-sm-12>div.row>div");
 
         for (Element item : select) {
@@ -146,9 +151,11 @@ public class ParseV9PronVideo {
             if (a == null) {
                 continue;
             }
+            String title = readVideoTitle(a);
+            if (TextUtils.isEmpty(title)) {
+                continue;
+            }
             V9PornItem v9PornItem = new V9PornItem();
-
-            String title = a.getElementsByClass("video-title").first().text().trim();
             v9PornItem.setTitle(title);
 
             Element imgEle = a.selectFirst("img.img-responsive");
@@ -166,22 +173,14 @@ public class ParseV9PronVideo {
 
             String contentUrl = a.attr("href");
 
-            String viewKey = contentUrl.substring(contentUrl.indexOf("?") + 1);
+            int queryIndex = contentUrl.indexOf("?");
+            String viewKey = queryIndex >= 0 ? contentUrl.substring(queryIndex + 1) : contentUrl;
             v9PornItem.setViewKey(viewKey);
 
             String allInfo = item.text();
 
-            // Added: / 添加時間: / 添加时间:
-
-            int start = allInfo.indexOf("添加时间:");
-            if (start == -1) {
-                start = allInfo.indexOf("Added:");
-                if (start == -1) {
-                    start = allInfo.indexOf("添加時間:");
-                }
-            }
-
-            String info = allInfo.substring(start);
+            int start = indexOfAny(allInfo, "添加时间:", "添加時間:", "Added:", "热度:");
+            String info = start >= 0 ? allInfo.substring(start) : "";
             try {
                 if (TextUtils.equals(v9PornItem.getDuration(), "00:00")) {
                     String duration = allInfo.substring(allInfo.indexOf("时长:") + 3, allInfo.indexOf("查看"));
@@ -198,6 +197,28 @@ public class ParseV9PronVideo {
 
 
         return v9PornItemList;
+    }
+
+    private static String readVideoTitle(Element anchor) {
+        Element titleEle = anchor.getElementsByClass("video-title").first();
+        if (titleEle != null) {
+            return titleEle.text().trim();
+        }
+        Element bdi = anchor.selectFirst("bdi");
+        if (bdi != null) {
+            return bdi.text().trim();
+        }
+        return "";
+    }
+
+    private static int indexOfAny(String text, String... markers) {
+        for (String marker : markers) {
+            int index = text.indexOf(marker);
+            if (index >= 0) {
+                return index;
+            }
+        }
+        return -1;
     }
 
 
@@ -269,7 +290,7 @@ public class ParseV9PronVideo {
      * @param html 视频页
      * @return 视频连接
      */
-    public static VideoResult parseVideoPlayUrl(String html, User user) {
+    public static VideoResult parseVideoPlayUrl(String html, User user) throws MessageException {
         VideoResult videoResult = new VideoResult();
         if (html.contains("你每天只可观看10个视频")) {
             Logger.d("已经超出观看上限了");
@@ -281,77 +302,84 @@ public class ParseV9PronVideo {
         Document doc = Jsoup.parse(html);
 
 
-        // 先直接取source
+        // 先直接取 source。当前页面把直链包在 HTML 注释里，jsoup 取不到，会落到后面的解密。
         String videoUrl = null;
         try {
-            videoUrl = doc.select("video").first().select("source").first().attr("src");
+            Element video = doc.select("video").first();
+            if (video != null) {
+                Element source = video.select("source").first();
+                if (source != null) {
+                    videoUrl = source.attr("src");
+                }
+            }
         } catch (Exception e) {
             Logger.t(TAG).e("解析source失败，尝试获取加密链接");
-            e.printStackTrace();
         }
         try {
             if (TextUtils.isEmpty(videoUrl)) {
                 videoUrl = decodeVideoUrl(html);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            Logger.t(TAG).e("解析加密链接失败");
         }
 
-        if(TextUtils.isEmpty(videoUrl)) {
-            //如果都获取不到就找分享链接
-            Logger.t(TAG).e("解析加密链接失败，尝试获取分享链接");
-            try {
-                String shareLink = doc.select("#linkForm2 #fm-video_link").text();
-                Document shareDoc = Jsoup.connect(shareLink)
-                        .timeout(3000)
-                        .get();
-//                videoUrl = shareDoc.select("source").first().attr("src");
-                videoUrl = decodeVideoUrl(shareDoc.html());
-            } catch (Exception e) {
-                e.printStackTrace();
+        if (TextUtils.isEmpty(videoUrl)) {
+            if (html.contains("找不到页面") || html.contains("can not found")) {
+                throw new MessageException("视频页面不存在，请换一个地址后再试");
             }
+            if (isMemberOnlyPage(html)) {
+                throw new MessageException("最新视频仅限登录用户观看，游客只能观看 3 天前的视频");
+            }
+            throw new MessageException("无法解析视频地址");
         }
 
         videoResult.setVideoUrl(videoUrl);
         Logger.t(TAG).d("视频链接：" + videoUrl);
 
-        int endIndex = videoUrl.indexOf(".mp4");
-        int startIndex = videoUrl.substring(0, endIndex).lastIndexOf("/");
-        String videoId = videoUrl.substring(startIndex + 1, endIndex);
-        videoResult.setVideoId(videoId);
-        Logger.t(TAG).d("视频Id：" + videoId);
+        videoResult.setVideoId(extractVideoId(videoUrl));
+        Logger.t(TAG).d("视频Id：" + videoResult.getVideoId());
 
-        //这里解析的作者id已经变了，非纯数字了
-        //        Document doc = Jsoup.parse(html);
-        String ownerUrl = doc.select("a[href*=UID]").first().attr("href");
-        String ownerId = ownerUrl.substring(ownerUrl.indexOf("=") + 1, ownerUrl.length());
-        videoResult.setOwnerId(ownerId);
-        Logger.t(TAG).d("作者Id：" + ownerId);
-
-        Element favorite = doc.getElementById("addToFavLink").getElementById("favorite");
-        String uid = favorite.getElementById("UID").text();
-        String vid = favorite.getElementById("VID").text();
-        String vuid = favorite.getElementById("VUID").text();
-
-        Logger.t(TAG).d("userId:::" + uid);
-        //登录才会有uid
-        if (TextUtils.isEmpty(uid)) {
-            uid = "0";
+        Element ownerLink = doc.select("a[href*=UID]").first();
+        if (ownerLink != null) {
+            String ownerUrl = ownerLink.attr("href");
+            int eq = ownerUrl.indexOf("=");
+            if (eq >= 0 && eq < ownerUrl.length() - 1) {
+                videoResult.setOwnerId(ownerUrl.substring(eq + 1));
+            }
+            videoResult.setOwnerName(ownerLink.text());
+            Logger.t(TAG).d("作者Id：" + videoResult.getOwnerId());
+            Logger.t(TAG).d("作者：" + videoResult.getOwnerName());
         }
-        user.setUserId(Integer.parseInt(uid));
 
-        //原始纯数字作者id，用于收藏接口
-        Logger.t(TAG).d("authorId:::" + vuid);
-        videoResult.setAuthorId(vuid);
+        Element favorite = doc.getElementById("favorite");
+        if (favorite != null) {
+            Element uidElement = favorite.getElementById("UID");
+            Element vidElement = favorite.getElementById("VID");
+            Element vuidElement = favorite.getElementById("VUID");
+            String uid = uidElement == null ? "" : uidElement.text();
+            String vuid = vuidElement == null ? "" : vuidElement.text();
+            Logger.t(TAG).d("userId:::" + uid);
+            if (TextUtils.isEmpty(uid)) {
+                uid = "0";
+            }
+            try {
+                user.setUserId(Integer.parseInt(uid));
+            } catch (NumberFormatException ignored) {
+                user.setUserId(0);
+            }
+            Logger.t(TAG).d("authorId:::" + vuid);
+            videoResult.setAuthorId(vuid);
+            if (vidElement != null) {
+                Logger.t(TAG).d("vid:::" + vidElement.text());
+            }
+        }
 
-        String ownerName = doc.select("a[href*=UID]").first().text();
-        videoResult.setOwnerName(ownerName);
-        Logger.t(TAG).d("作者：" + ownerName);
-
-        //        String thumImg = doc.getElementById("vid").attr("poster");
-        String thumImg = doc.getElementById("player_one").attr("poster");
-        videoResult.setThumbImgUrl(thumImg);
-        Logger.t(TAG).d("缩略图：" + thumImg);
+        Element player = doc.getElementById("player_one");
+        if (player != null) {
+            String thumImg = player.attr("poster");
+            videoResult.setThumbImgUrl(thumImg);
+            Logger.t(TAG).d("缩略图：" + thumImg);
+        }
 
         Elements elementsByClass = doc.getElementsByClass("videodetails-yakov");
 
@@ -363,7 +391,7 @@ public class ParseV9PronVideo {
                 continue;
             }
             String h4Header = header.text().trim();
-            if ("视频信息".equals(h4Header)) {
+            if (h4Header.contains("视频信息") || h4Header.contains("Video Information")) {
                 String allInfo = element.text();
 
                 int addTime = allInfo.indexOf("添加时间");
@@ -383,7 +411,7 @@ public class ParseV9PronVideo {
                 }
                 videoResult.setUserOtherInfo(otherInfo);
                 Logger.t(TAG).d(otherInfo);
-            } else if ("此视频留言".equals(h4Header)) {
+            } else if (h4Header.contains("留言") || h4Header.toLowerCase().contains("comment")) {
             } else {
                 videoResult.setVideoName(h4Header);
                 Logger.t(TAG).d("视频标题：" + h4Header);
@@ -392,7 +420,44 @@ public class ParseV9PronVideo {
         return videoResult;
     }
 
+    private static boolean isMemberOnlyPage(String html) {
+        return html.contains("最新视频仅限登录用户观看")
+                || html.contains("logged-in members only")
+                || html.contains("older than 3 days")
+                || html.contains("游客可以观看")
+                || html.contains("游客只能");
+    }
+
+    private static String extractVideoId(String videoUrl) {
+        int endIndex = videoUrl.indexOf(".mp4");
+        if (endIndex > 0) {
+            int startIndex = videoUrl.substring(0, endIndex).lastIndexOf("/");
+            return videoUrl.substring(startIndex + 1, endIndex);
+        }
+        int slash = videoUrl.lastIndexOf("/");
+        String videoId = slash >= 0 ? videoUrl.substring(slash + 1) : videoUrl;
+        int query = videoId.indexOf("?");
+        if (query >= 0) {
+            videoId = videoId.substring(0, query);
+        }
+        return videoId;
+    }
+
     private static String decodeVideoUrl(String html) {
+
+        // 页面把直链做成 strencode2("%3c%73%6f%75%72%63%65...")。
+        // 旧页面是 document.write(strencode2("..."))，现在是 var vbF0=strencode2("...")。
+        Matcher encoded = Pattern.compile("strencode2\\(\"([^\"]+)\"\\)").matcher(html);
+        if (encoded.find()) {
+            try {
+                String decoded = URLDecoder.decode(encoded.group(1).replace("+", "%2B"), "UTF-8");
+                Element source = Jsoup.parse(decoded).select("source").first();
+                if (source != null && !TextUtils.isEmpty(source.attr("src"))) {
+                    return source.attr("src");
+                }
+            } catch (UnsupportedEncodingException ignored) {
+            }
+        }
 
         // 找不到的话 解密
         final String reg = "document.write\\(strencode\\(\"(.+)\",\"(.+)\",\"(.+)\"+\\)\\);";
@@ -494,9 +559,11 @@ public class ParseV9PronVideo {
             if (a == null) {
                 continue;
             }
+            String title = readVideoTitle(a);
+            if (TextUtils.isEmpty(title)) {
+                continue;
+            }
             V9PornItem v9PornItem = new V9PornItem();
-
-            String title = a.getElementsByClass("video-title").first().text().trim();
             v9PornItem.setTitle(title);
 
             Element imgEle = a.selectFirst("img.img-responsive");
@@ -514,22 +581,14 @@ public class ParseV9PronVideo {
 
             String contentUrl = a.attr("href");
 
-            String viewKey = contentUrl.substring(contentUrl.indexOf("?") + 1);
+            int queryIndex = contentUrl.indexOf("?");
+            String viewKey = queryIndex >= 0 ? contentUrl.substring(queryIndex + 1) : contentUrl;
             v9PornItem.setViewKey(viewKey);
 
             String allInfo = item.text();
 
-            // Added: / 添加時間: / 添加时间:
-
-            int start = allInfo.indexOf("添加时间:");
-            if (start == -1) {
-                start = allInfo.indexOf("Added:");
-                if (start == -1) {
-                    start = allInfo.indexOf("添加時間:");
-                }
-            }
-
-            String info = allInfo.substring(start);
+            int start = indexOfAny(allInfo, "添加时间:", "添加時間:", "Added:", "热度:");
+            String info = start >= 0 ? allInfo.substring(start) : "";
             try {
                 if (TextUtils.equals(v9PornItem.getDuration(), "00:00")) {
                     String duration = allInfo.substring(allInfo.indexOf("时长:") + 3, allInfo.indexOf("查看"));

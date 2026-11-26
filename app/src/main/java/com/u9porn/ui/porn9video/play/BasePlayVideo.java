@@ -282,7 +282,7 @@ public abstract class BasePlayVideo extends MvpActivity<PlayVideoView, PlayVideo
     public void errorParseVideoUrl(String errorMessage) {
         dismissDialog();
         helper.showError();
-        LoadHelperUtils.setErrorText(helper.getLoadError(), R.id.tv_error_text, "解析视频地址失败了，点击重试");
+        LoadHelperUtils.setErrorText(helper.getLoadError(), R.id.tv_error_text, errorMessage);
         showMessage(errorMessage, TastyToast.ERROR);
     }
 
