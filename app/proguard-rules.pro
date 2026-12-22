@@ -105,15 +105,10 @@
     rx.internal.util.atomic.LinkedQueueNode consumerNode;
 }
 
-# OkHttp3
+# OkHttp
 -dontwarn okhttp3.**
 -keep class okhttp3.**{*;}
 -dontwarn okio.**
-
-#butterknife
--keep class butterknife.** { *; }
--dontwarn butterknife.internal.**
--keep class **$$ViewBinder { *; }
 
 #保持枚举 enum 类不被混淆
 -keepclassmembers enum * {
@@ -159,8 +154,9 @@
   public static final android.os.Parcelable$Creator *;
 }
 
-#如果引用了v4或者v7包
+#如果引用了androidx或support包
 -dontwarn android.support.**
+-dontwarn androidx.**
 
 ####混淆保护自己项目的部分代码以及引用的第三方jar包library-end####
 
@@ -189,8 +185,8 @@
 -keep public class * extends android.app.backup.BackupAgentHelper
 -keep public class * extends android.preference.Preference
 -keep public class com.android.vending.licensing.ILicensingService
-#如果有引用v4包可以添加下面这行
--keep public class * extends android.support.v4.app.Fragment
+#如果有引用androidx fragment可以添加下面这行
+-keep public class * extends androidx.fragment.app.Fragment
 
 -keepclassmembers class fqcn.of.javascript.interface.for.webview {
    public *;

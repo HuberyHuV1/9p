@@ -1,1 +1,12 @@
-include ':app', ':exolibrary'
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        google()
+        mavenCentral()
+        maven { url "https://maven.aliyun.com/repository/google" }
+        maven { url "https://maven.aliyun.com/repository/public" }
+    }
+}
+
+rootProject.name = 'watch'
+include ':app'
